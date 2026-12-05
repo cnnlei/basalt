@@ -4,6 +4,11 @@ name: build-windows-qwen4
 # The source is the reviewed main snapshot, not the older v0.6.2 release.
 on:
   workflow_dispatch:
+  push:
+    branches: [cloud-build/qwen4-windows]
+    paths:
+      - .github/workflows/build-windows-qwen4.yml
+      - tools/verify_package.py
 
 permissions:
   contents: read
