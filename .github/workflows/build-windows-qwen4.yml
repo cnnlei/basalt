@@ -181,11 +181,10 @@ jobs:
           # Compare the package's required paths with the upstream manifest
           # (TOOLS and TREES), then test the actual packaged Python modules.
           PYTHONPATH=tools python -c "import package_release as pr; from pathlib import Path; import sys; root = Path(sys.argv[1]); required = [*pr.FILES, *pr.TOOLS, *pr.TREES]; missing = [p for p in required if not (root / p).exists()]; assert not missing, f'missing upstream release entries: {missing}'; extra = ['tools/convert/convert.py', 'tools/convert/arch/__init__.py', 'tools/gguf_reader.py', 'tools/ggufq.py']; missing = [p for p in extra if not (root / p).is_file()]; assert not missing, f'missing converter dependencies: {missing}'" "$final_top"
+          python "$final_top/validation/verify_package.py" "$final_top"
           (
             cd "$final_top"
-            python -c "import sys; sys.path.insert(0, 'tools'); from model_file import ModelFile; from gguf_reader import GGUFFile; import ggufq; import model_sections; import checkpoint; import dflash2_attach; import tools.tokenizer"
             python tools/convert/convert.py --help > /dev/null
-            python -c "from pathlib import Path; required = ['tools/convert/convert.py', 'tools/model_file.py', 'tools/gguf_reader.py', 'tools/ggufq.py', 'tools/tokenizer.py', 'tools/migrations/config_v1_to_v2.py', 'serve/engine/modelfile.py', 'data/profiles/qwen4exp-40x256.prof', 'data/draft-vocab/qwen4-mtp.txt']; missing = [p for p in required if not Path(p).is_file()]; assert not missing, f'missing from package: {missing}'"
           )
 
           zip="dist/$provenance-windows-x64.zip"
@@ -208,7 +207,6 @@ jobs:
           done
           (
             cd "$top"
-            python -c "import sys; sys.path.insert(0, 'tools'); from model_file import ModelFile; from gguf_reader import GGUFFile; import ggufq; import model_sections; import checkpoint; import dflash2_attach; import tools.tokenizer; from serve.engine.modelfile import ModelSpec, model_config"
             python tools/convert/convert.py --help > /dev/null
             python validation/verify_package.py .
           )
