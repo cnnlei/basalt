@@ -36,6 +36,16 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Check out the package validator from the build branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: ${{ github.repository }}
+          ref: cloud-build/qwen4-windows
+          path: .cloud-build-config
+          sparse-checkout: tools/verify_package.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       # Same toolkit components as upstream's .github/actions/toolchain.
       - name: Install CUDA 13 compiler and libraries
         uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
@@ -140,7 +150,7 @@ jobs:
           cp -a tools/convert "$top/tools/"
           cp -a tools/gguf_reader.py tools/ggufq.py "$top/tools/"
           mkdir -p "$top/validation"
-          cp -a tools/verify_package.py "$top/validation/"
+          cp -a .cloud-build-config/tools/verify_package.py "$top/validation/"
 
           short="${BASALT_SOURCE_SHA:0:7}"
           provenance="basalt-v0.6.2-qwen4-${short}"
