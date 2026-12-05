@@ -199,8 +199,9 @@ jobs:
           short="${BASALT_SOURCE_SHA:0:7}"
           zip="dist/basalt-v0.6.2-qwen4-${short}-windows-x64.zip"
           python -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$zip" unpacked
-          PYTHONPATH=tools python -c "import sys, package_release as pr; from pathlib import Path; root = Path(sys.argv[1]); required = [*pr.FILES, *pr.TOOLS, *pr.TREES]; missing = [p for p in required if not (root / p).exists()]; assert not missing, f'missing from unpacked archive: {missing}'" "unpacked/basalt-v0.6.2-qwen4-${short}-windows-x64"
-          top="unpacked/basalt-v0.6.2-qwen4-${short}-windows-x64"
+          top=$(find unpacked -mindepth 1 -maxdepth 1 -type d -name 'basalt-*-windows-x64' -print -quit)
+          test -n "$top" || { echo "archive has no basalt-*-windows-x64 top-level directory" >&2; exit 1; }
+          PYTHONPATH=tools python -c "import sys, package_release as pr; from pathlib import Path; root = Path(sys.argv[1]); required = [*pr.FILES, *pr.TOOLS, *pr.TREES]; missing = [p for p in required if not (root / p).exists()]; assert not missing, f'missing from unpacked archive: {missing}'" "$top"
           test -f "$top/BUILD-INFO.txt"
           for name in 'basalt' 'basalt-bench' 'basalt-probe' 'basalt-vision'; do
             test -f "$top/bin/$name.exe" || { echo "missing $name.exe in the archive" >&2; exit 1; }
