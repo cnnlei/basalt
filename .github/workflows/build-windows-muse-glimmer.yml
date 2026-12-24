@@ -1,0 +1,155 @@
+name: build-windows-muse-glimmer
+
+# One-off, no-GPU Windows x64 build of every Basalt model (BASALT_MODELS=all), so that the
+# dense Muse Glimmer 1.5 STQ-Trellis PAIR1 pack loads natively. The source is a pinned
+# upstream main snapshot, not a moving branch: BASALT_SOURCE_SHA below is what is built.
+#
+# Verified to contain, among others:
+#   386cf02c  museglimmer: native dense STQ-Trellis (PAIR1) support (#3637), 2026-12-20
+#   7b8f2a36  museglimmer: pack layer weights and map token_embd on tight single-card loads (#3521)
+#   4f5540ef  kernels: STQ PAIR1 W18 and mixed W16/W18 packs (#4168)
+#   333d4284  Add community benchmark for Muse-Glimmer on RTX 5070 Ti (#4423)
+# 386cf02c is an ancestor of BASALT_SOURCE_SHA (GitHub compare: status=ahead, ahead_by=744, behind_by=0).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-muse-glimmer-${{ github.repository }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  BASALT_SOURCE_SHA: ab3354e302ef4f8aee2b31d9873a142fcce08b19
+  CUDA_VERSION: "13.0.2"
+  # Must match project(basalt VERSION ...) at BASALT_SOURCE_SHA (tools/package_release.py checks it).
+  PACKAGE_TAG: "v0.11.0"
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the pinned upstream snapshot
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: jesdga95/basalt
+          ref: ${{ env.BASALT_SOURCE_SHA }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Same toolkit components, MSVC environment and ccache wiring as upstream's release.yml.
+      - uses: ./.github/actions/toolchain
+        with:
+          cuda-version: ${{ env.CUDA_VERSION }}
+          cache-key: muse-glimmer-windows-x64
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify the source identity and record build tools
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASALT_SOURCE_SHA"
+          cmake --version
+          nvcc --version
+          cl 2>&1 | head -n 1
+          python --version
+          {
+            echo "CMAKE_VERSION=$(cmake --version | head -n 1)"
+            echo "NVCC_VERSION=$(nvcc --version | tail -n 1 | sed 's/^ *//')"
+            echo "MSVC_VERSION=$(cl 2>&1 | head -n 1 | sed 's/^ *//')"
+            echo "PYTHON_VERSION=$(python --version 2>&1)"
+            echo "VISUAL_STUDIO_VERSION=$VisualStudioVersion"
+          } | tee -a "$GITHUB_ENV"
+
+      # As release.yml: every model, no tests, no build-tree Python environment (the archive
+      # ships pyproject.toml + uv.lock and the user's `uv sync` makes .venv), no CUDA RUNPATH.
+      - name: Configure (every model)
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=OFF
+          -DBASALT_MODELS=all
+          -DBASALT_PYTHON_ENV=OFF
+          -DBASALT_CUDA_RUNPATH=OFF
+          -DCMAKE_CUDA_ARCHITECTURES=120
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache
+
+      - name: Check that every non-deprecated model is registered
+        run: |
+          set -euo pipefail
+          want=$(awk -F '[ ()]+' '
+            $2 == "BASALT_BUILTIN_MODELS" { for (i = 3; i < NF; i++) known[$i] = 1 }
+            $2 == "BASALT_DEPRECATED_MODELS" { for (i = 3; i < NF; i++) deprecated[$i] = 1 }
+            END { for (m in known) if (!(m in deprecated)) print m }
+          ' cmake/models.cmake | sort)
+          have=$(tr -d '\r' < build/generated/builtin_models.inc | sed -n 's/^BASALT_BUILT_MODEL(\(.*\))$/\1/p' | sort)
+          echo "registered: ${have//$'\n'/ }"
+          if [ -z "$want" ] || [ "$want" != "$have" ]; then
+            echo "the build registers [${have//$'\n'/ }], expected [${want//$'\n'/ }]" >&2
+            exit 1
+          fi
+          # The point of this build: Muse Glimmer must be in it.
+          grep -qx museglimmer <<< "$have" || { echo "museglimmer is not registered" >&2; exit 1; }
+
+      - name: Build the engine
+        run: cmake --build build -j "$(nproc)" -- -k 0
+
+      - name: Package with the upstream release packager
+        run: |
+          set -euo pipefail
+          for name in basalt basalt-bench basalt-device basalt-vision; do
+            test -f "bin/$name.exe" || { echo "required engine binary is missing: bin/$name.exe" >&2; exit 1; }
+          done
+          python tools/package_release.py --tag "$PACKAGE_TAG" --platform windows-x64 --root . --out build/package
+
+          short="${BASALT_SOURCE_SHA:0:7}"
+          top="dist/basalt-$PACKAGE_TAG-windows-x64"
+          python -c "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "build/package/basalt-$PACKAGE_TAG-windows-x64.zip" dist
+
+          {
+            echo "source=https://github.com/jesdga95/basalt/commit/$BASALT_SOURCE_SHA"
+            echo "source_sha=$BASALT_SOURCE_SHA"
+            echo "scope=every model (BASALT_MODELS=all), including museglimmer"
+            echo "cuda_arch=sm_120 (NVIDIA Blackwell)"
+            echo "cuda_toolkit=$CUDA_VERSION"
+            echo "cmake=$CMAKE_VERSION"
+            echo "nvcc=$NVCC_VERSION"
+            echo "msvc=$MSVC_VERSION"
+            echo "visual_studio=$VISUAL_STUDIO_VERSION"
+            echo "python=$PYTHON_VERSION"
+            echo "build_type=Release"
+            echo "tests=not run (this GitHub-hosted runner has no GPU)"
+            echo "weights=not included; use a .basalt model pack separately"
+            echo "cuda_runtime=not bundled; install CUDA 13 cudart and cuBLAS on the target"
+            echo "python_runtime=not bundled; run 'uv sync' in this folder (Python 3.12-3.14)"
+            echo "built_by=workflow build-windows-muse-glimmer on $GITHUB_REPOSITORY run $GITHUB_RUN_ID"
+          } > "$top/BUILD-INFO.txt"
+
+          (
+            cd "$top"
+            ./bin/basalt.exe --version
+          ) | tee -a "$top/BUILD-INFO.txt"
+
+          final_top="dist/basalt-$PACKAGE_TAG-muse-glimmer-$short-windows-x64"
+          mv "$top" "$final_top"
+          zip="${final_top}.zip"
+          python -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])" "${zip%.zip}" "$final_top"
+          python -c "import hashlib, pathlib, sys; p = pathlib.Path(sys.argv[1]); h = hashlib.sha256(p.read_bytes()).hexdigest(); pathlib.Path(sys.argv[2]).write_text(h + '  ' + p.name, encoding='ascii')" "$zip" "$zip.sha256"
+          ls -lh dist
+
+      - name: Upload the Windows build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: basalt-windows-x64-muse-glimmer-${{ env.BASALT_SOURCE_SHA }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
