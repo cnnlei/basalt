@@ -12,6 +12,10 @@ name: build-windows-muse-glimmer
 # 386cf02c is an ancestor of BASALT_SOURCE_SHA (GitHub compare: status=ahead, ahead_by=744, behind_by=0).
 on:
   workflow_dispatch:
+  push:
+    branches: [cloud-build/muse-glimmer]
+    paths:
+      - .github/workflows/build-windows-muse-glimmer.yml
 
 permissions:
   contents: read
